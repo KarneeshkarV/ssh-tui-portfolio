@@ -169,10 +169,7 @@ impl ratatui::widgets::Widget for SparkWidget {
         let header = Paragraph::new(vec![
             Line::from(vec![
                 live_indicator,
-                Span::styled(
-                    "Operations Telemetry",
-                    Style::new().fg(ACCENT_GOLD).bold(),
-                ),
+                Span::styled("Operations Telemetry", Style::new().fg(ACCENT_GOLD).bold()),
             ]),
             Line::from(Span::styled(
                 "Live signal metrics refreshing every 200ms across three service clusters.",

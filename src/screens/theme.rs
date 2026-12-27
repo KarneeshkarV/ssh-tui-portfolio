@@ -127,34 +127,13 @@ pub fn render_footer(area: Rect, buf: &mut Buffer, page: usize, total: usize, hi
             Span::styled(" quit", Style::new().fg(FG_PRIMARY)),
             Span::styled("   ", Style::new().fg(FG_DIM)),
             dot_spans[0].clone(),
-            dot_spans
-                .get(1)
-                .cloned()
-                .unwrap_or(Span::raw("")),
-            dot_spans
-                .get(2)
-                .cloned()
-                .unwrap_or(Span::raw("")),
-            dot_spans
-                .get(3)
-                .cloned()
-                .unwrap_or(Span::raw("")),
-            dot_spans
-                .get(4)
-                .cloned()
-                .unwrap_or(Span::raw("")),
-            dot_spans
-                .get(5)
-                .cloned()
-                .unwrap_or(Span::raw("")),
-            dot_spans
-                .get(6)
-                .cloned()
-                .unwrap_or(Span::raw("")),
-            dot_spans
-                .get(7)
-                .cloned()
-                .unwrap_or(Span::raw("")),
+            dot_spans.get(1).cloned().unwrap_or(Span::raw("")),
+            dot_spans.get(2).cloned().unwrap_or(Span::raw("")),
+            dot_spans.get(3).cloned().unwrap_or(Span::raw("")),
+            dot_spans.get(4).cloned().unwrap_or(Span::raw("")),
+            dot_spans.get(5).cloned().unwrap_or(Span::raw("")),
+            dot_spans.get(6).cloned().unwrap_or(Span::raw("")),
+            dot_spans.get(7).cloned().unwrap_or(Span::raw("")),
         ]),
         Line::from(Span::styled(hint, Style::new().fg(FG_MUTED).italic())),
     ])
