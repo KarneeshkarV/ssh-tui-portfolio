@@ -9,7 +9,7 @@ use ratatui::{
 use super::theme::*;
 
 pub struct SecondScreenWidget {
-    call_sign: String,
+    call_sign: &'static str,
     page: usize,
     total: usize,
     screen_tick: u64,
@@ -17,14 +17,14 @@ pub struct SecondScreenWidget {
 }
 
 pub fn second_screen(
-    call_sign: &str,
+    call_sign: &'static str,
     page: usize,
     total: usize,
     screen_tick: u64,
     global_tick: u64,
 ) -> SecondScreenWidget {
     SecondScreenWidget {
-        call_sign: call_sign.to_string(),
+        call_sign,
         page,
         total,
         screen_tick,
@@ -108,7 +108,7 @@ impl Widget for SecondScreenWidget {
 
 impl SecondScreenWidget {
     fn render_experience(&self, area: Rect, buf: &mut Buffer) {
-        let experience_data: Vec<(&str, &str, &str, &str, &str, Color)> = vec![
+        let experience_data = [
             (
                 "2Cents Capital",
                 "Tech Lead",
@@ -249,7 +249,7 @@ impl SecondScreenWidget {
             ])
             .split(area);
 
-        let project_data: Vec<(&str, &str, &str, &str, Color)> = vec![
+        let project_data = [
             (
                 "Fine-Tuning LLaMA 3.1 8B for Code Reasoning",
                 "Apr 2025",

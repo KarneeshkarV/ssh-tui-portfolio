@@ -1,18 +1,24 @@
+use std::collections::VecDeque;
+
+#[cfg(not(feature = "color-eyre"))]
+use std::io::Result;
+
+#[cfg(feature = "color-eyre")]
 use color_eyre::Result;
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use rand::distr::{Distribution, Uniform};
 use ratatui::{DefaultTerminal, Frame, prelude::*};
 mod screens;
 use screens::intro_screen::ASCII_FRAMES;
 
-enum ScreenWidget {
+enum ScreenWidget<'a> {
     Intro(screens::intro_screen::IntroScreenWidget),
     First(screens::first_screen::FirstScreenWidget),
     Second(screens::second_screen::SecondScreenWidget),
-    Third(screens::third_screen::SparkWidget),
+    Third(screens::third_screen::SparkWidget<'a>),
 }
 
-impl ratatui::widgets::Widget for ScreenWidget {
+impl ratatui::widgets::Widget for ScreenWidget<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         match self {
             ScreenWidget::Intro(widget) => widget.render(area, buf),
@@ -23,7 +29,8 @@ impl ratatui::widgets::Widget for ScreenWidget {
     }
 }
 
-fn main() -> color_eyre::Result<()> {
+fn main() -> Result<()> {
+    #[cfg(feature = "color-eyre")]
     color_eyre::install()?;
     let terminal = ratatui::init();
     let result = App::new().run(terminal);
@@ -44,10 +51,10 @@ enum State {
 pub struct App {
     /// Is the application running?
     running: bool,
-    call_sign: String,
+    call_sign: &'static str,
     screen: State,
     /// Data for third screen sparklines
-    spark_data: [Vec<u64>; 3],
+    spark_data: [VecDeque<u64>; 3],
     /// Current frame index for intro ASCII animation
     intro_frame_index: usize,
     /// Tick accumulator to pace intro animation
@@ -55,58 +62,49 @@ pub struct App {
     /// Global monotonic tick counter
     global_tick: u64,
     /// Tick value when the current screen was entered
-    screen_entered_tick: u64,
+    screen_entered_tick: Option<u64>,
 }
+const SAMPLE_COUNT: usize = 100;
 const PRIMARY_CALL_SIGN: &str = "Karneeshkar V";
 const SECONDARY_CALL_SIGN: &str = "Veera";
 impl App {
     pub fn new() -> Self {
-        let mut app = Self::default();
-        // Initialize sparkline data so third screen has something to show
         let mut rng = rand::rng();
         let dist = Uniform::new(0, 100).unwrap();
-        app.spark_data = [
-            (0..100).map(|_| dist.sample(&mut rng)).collect(),
-            (0..100).map(|_| dist.sample(&mut rng)).collect(),
-            (0..100).map(|_| dist.sample(&mut rng)).collect(),
-        ];
-        app.call_sign = PRIMARY_CALL_SIGN.to_string();
-        app
+        Self {
+            spark_data: std::array::from_fn(|_| {
+                (0..SAMPLE_COUNT).map(|_| dist.sample(&mut rng)).collect()
+            }),
+            call_sign: PRIMARY_CALL_SIGN,
+            ..Self::default()
+        }
     }
 
     /// Run the application's main loop.
     pub fn run(mut self, mut terminal: DefaultTerminal) -> Result<()> {
         self.running = true;
         let tick_rate = std::time::Duration::from_millis(200);
+        terminal.draw(|frame| self.render(frame))?;
         while self.running {
-            if event::poll(tick_rate)? {
-                self.handle_crossterm_events()?;
+            let redraw = if event::poll(tick_rate)? {
+                self.handle_event(event::read()?)
             } else {
-                // No input within tick_rate; advance app state
-                self.on_tick();
+                self.on_tick()
+            };
+            if redraw {
+                terminal.draw(|frame| self.render(frame))?;
             }
-            terminal.draw(|frame| self.render(frame))?;
         }
         Ok(())
     }
 
-    /// Renders the user interface.
-    ///
-    /// This is where you add new widgets. See the following resources for more information:
-    ///
-    /// - <https://docs.rs/ratatui/latest/ratatui/widgets/index.html>
-    /// - <https://github.com/ratatui/ratatui/tree/main/ratatui-widgets/examples>
-    fn render(&mut self, frame: &mut Frame) {
-        if self.call_sign.is_empty() {
-            self.call_sign = PRIMARY_CALL_SIGN.to_string();
-        }
-
+    fn render(&self, frame: &mut Frame) {
         let (page, total) = self.screen_index();
         let screen_tick = self.screen_tick();
         let global_tick = self.global_tick;
 
         // 1-frame blank wipe on screen transition
-        if screen_tick == 0 {
+        if self.screen_entered_tick == Some(self.global_tick) {
             let area = frame.area();
             frame.buffer_mut().set_style(
                 area,
@@ -126,13 +124,13 @@ impl App {
                 global_tick,
             )),
             State::First => ScreenWidget::First(screens::first_screen::first_screen(
-                &self.call_sign,
+                self.call_sign,
                 page,
                 total,
                 screen_tick,
             )),
             State::Second => ScreenWidget::Second(screens::second_screen::second_screen(
-                &self.call_sign,
+                self.call_sign,
                 page,
                 total,
                 screen_tick,
@@ -150,32 +148,27 @@ impl App {
         frame.render_widget(widget, frame.area());
     }
 
-    /// Reads the crossterm events and updates the state of [`App`].
-    ///
-    /// If your application needs to perform work in between handling events, you can use the
-    /// [`event::poll`] function to check if there are any events available with a timeout.
-    fn handle_crossterm_events(&mut self) -> Result<()> {
-        match event::read()? {
-            // it's important to check KeyEventKind::Press to avoid handling key release events
-            Event::Key(key) if key.kind == KeyEventKind::Press => self.on_key_event(key),
-            Event::Mouse(_) => {}
-            Event::Resize(_, _) => {}
-            _ => {}
+    /// Return whether the event changed the visible screen.
+    fn handle_event(&mut self, event: Event) -> bool {
+        let Event::Key(key) = event else {
+            return matches!(event, Event::Resize(..) | Event::FocusGained);
+        };
+        if key.kind != KeyEventKind::Press {
+            return false;
         }
-        Ok(())
-    }
-
-    /// Handles the key events and updates the state of [`App`].
-    fn on_key_event(&mut self, key: KeyEvent) {
         match (key.modifiers, key.code) {
             (_, KeyCode::Esc | KeyCode::Char('q'))
-            | (KeyModifiers::CONTROL, KeyCode::Char('c') | KeyCode::Char('C')) => self.quit(),
-            (_, KeyCode::Char('[')) => self.set_call_sign(PRIMARY_CALL_SIGN),
-            (_, KeyCode::Char(']')) => self.set_call_sign(SECONDARY_CALL_SIGN),
+            | (KeyModifiers::CONTROL, KeyCode::Char('c') | KeyCode::Char('C')) => {
+                self.running = false;
+                return false;
+            }
+            (_, KeyCode::Char('[')) => return self.set_call_sign(PRIMARY_CALL_SIGN),
+            (_, KeyCode::Char(']')) => return self.set_call_sign(SECONDARY_CALL_SIGN),
             (_, KeyCode::Char('n')) => self.next_screen(),
             (_, KeyCode::Char('p')) => self.previous_screen(),
-            _ => {}
+            _ => return false,
         }
+        true
     }
 
     fn next_screen(&mut self) {
@@ -185,7 +178,7 @@ impl App {
             State::Second => State::Third,
             State::Third => State::First,
         };
-        self.screen_entered_tick = self.global_tick;
+        self.screen_entered_tick = Some(self.global_tick);
     }
 
     fn previous_screen(&mut self) {
@@ -195,7 +188,7 @@ impl App {
             State::Second => State::First,
             State::Third => State::Second,
         };
-        self.screen_entered_tick = self.global_tick;
+        self.screen_entered_tick = Some(self.global_tick);
     }
     fn screen_index(&self) -> (usize, usize) {
         let page = match self.screen {
@@ -207,25 +200,24 @@ impl App {
         (page, 4)
     }
 
-    /// Set running to false to quit the application.
-    fn quit(&mut self) {
-        self.running = false;
-    }
-
-    fn set_call_sign(&mut self, next: &str) {
-        self.call_sign = next.to_string();
+    fn set_call_sign(&mut self, next: &'static str) -> bool {
+        let changed = self.call_sign != next;
+        self.call_sign = next;
+        changed && matches!(self.screen, State::First | State::Second)
     }
 
     /// How many ticks have elapsed since the current screen was entered.
     fn screen_tick(&self) -> u64 {
-        self.global_tick.saturating_sub(self.screen_entered_tick)
+        self.global_tick
+            .wrapping_sub(self.screen_entered_tick.unwrap_or(0))
     }
 
-    /// Periodic tick to update dynamic data (e.g., sparklines)
-    fn on_tick(&mut self) {
+    /// Advance all signals, even when the visible page is static.
+    fn on_tick(&mut self) -> bool {
         self.global_tick = self.global_tick.wrapping_add(1);
         self.update_spark_data();
         self.update_intro_animation();
+        self.screen != State::First || screens::first_screen::changes_on_tick(self.screen_tick())
     }
 
     /// Append a new sample to each sparkline and keep a fixed history length
@@ -233,10 +225,8 @@ impl App {
         let mut rng = rand::rng();
         let dist = Uniform::new(0, 100).unwrap();
         for series in &mut self.spark_data {
-            series.push(dist.sample(&mut rng));
-            if series.len() > 100 {
-                series.remove(0);
-            }
+            series.pop_front();
+            series.push_back(dist.sample(&mut rng));
         }
     }
 
@@ -257,5 +247,84 @@ impl App {
             self.intro_tick = 0;
             self.intro_frame_index = (self.intro_frame_index + 1) % frame_count;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::KeyEvent;
+    use ratatui::backend::TestBackend;
+
+    fn press(ch: char) -> Event {
+        Event::Key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE))
+    }
+
+    #[test]
+    fn startup_draws_immediately_and_navigation_still_wipes() {
+        let mut app = App::new();
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        let mut frame = |app: &App| -> String {
+            terminal.draw(|f| app.render(f)).unwrap();
+            terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect()
+        };
+        assert!(frame(&app).contains("session active"));
+        for tick in 1..=8 {
+            assert!(app.on_tick());
+            assert_eq!(frame(&app).contains("Focus Areas"), tick == 8);
+        }
+        assert!(app.handle_event(press('n')));
+        assert!(frame(&app).trim().is_empty());
+        assert!(app.on_tick());
+        assert!(frame(&app).contains("Welcome Aboard"));
+    }
+
+    #[test]
+    fn skipped_profile_frames_are_identical_and_input_still_invalidates() {
+        let mut app = App::new();
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        app.next_screen();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        for tick in 1..=20 {
+            let previous = terminal.backend().buffer().clone();
+            let redraw = app.on_tick();
+            terminal.draw(|frame| app.render(frame)).unwrap();
+            if !redraw {
+                assert_eq!(terminal.backend().buffer(), &previous, "tick {tick}");
+            }
+            assert_eq!(redraw, matches!(tick, 1 | 2 | 6..=15));
+        }
+        assert!(app.handle_event(Event::Resize(80, 24)));
+        assert!(app.handle_event(press(']')));
+        assert!(!app.handle_event(press(']')));
+        assert!(!app.handle_event(press('x')));
+        assert!(app.handle_event(press('n')));
+        for _ in 0..25 {
+            assert!(app.on_tick());
+        }
+    }
+
+    #[test]
+    fn hidden_signals_advance_in_order_without_growing() {
+        let mut app = App::new();
+        app.next_screen();
+        for _ in 0..SAMPLE_COUNT * 2 {
+            let before = app.spark_data.clone();
+            app.on_tick();
+            for (old, new) in before.iter().zip(&app.spark_data) {
+                assert_eq!(new.len(), SAMPLE_COUNT);
+                assert_eq!(new.capacity(), old.capacity());
+                assert!(old.iter().skip(1).eq(new.iter().take(SAMPLE_COUNT - 1)));
+            }
+        }
+        app.next_screen();
+        app.next_screen();
+        assert!(app.on_tick());
     }
 }

@@ -18,6 +18,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  blood:
+    name: Blood
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: blood
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Blood 0.0.24
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o blood.tar.gz \
+            https://github.com/anomalyco/blood/releases/download/v0.0.24/blood-0.0.24-linux-x86_64.tar.gz
+          echo 'e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94  blood.tar.gz' | sha256sum -c -
+          mkdir blood-toolchain
+          tar -xzf blood.tar.gz -C blood-toolchain
+          echo "$RUNNER_TEMP/blood-toolchain" >> "$GITHUB_PATH"
+      - name: Check, test and build the portfolio
+        run: |
+          blood pkg fetch
+          git diff --exit-code -- package.lock
+          blood check --frozen
+          blood lint --frozen --dead
+          blood test --frozen
+          blood build --release --frozen -o ssh-tui
   fmt:
     name: fmt
     runs-on: ubuntu-latest

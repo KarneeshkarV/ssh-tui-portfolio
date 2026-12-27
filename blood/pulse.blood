@@ -1,0 +1,102 @@
+namespace portfolio
+
+struct Stats { low: u64, high: u64, last: u64, mean: str, trend: str }
+
+fn mean_text(total: u64, count: u64) -> str {
+    let tenths = (total * 10 + count / 2) / count
+    "${tenths / 10}.${tenths % 10}"
+}
+
+fn Series.stats(series: Series) -> Stats {
+    let first = series.at(0)
+    let last = series.at(series.samples.len() - 1)
+    let low = first
+    let high = first
+    let total: u64 = 0
+    for value in series.samples {
+        low = std.num.min(low, value)
+        high = std.num.max(high, value)
+        total += value
+    }
+    let trend = if last > first { "↑${last - first}" }
+        else if last < first { "↓${first - last}" } else { "→0" }
+    Stats { low, high, last, mean: mean_text(total, series.samples.len()), trend }
+}
+
+@derive(Copy)
+struct Chart {
+    col: Column
+    height: u64
+    index: u64
+    peak: u64
+    color: terminal.Color
+}
+
+fn Chart.paint(chart: Chart, mut g: terminal.Grid, signal: Series, x: u64, top: u64, offset: u64, height: u64) {
+    let col = chart.col
+    let first = std.num.max(offset, col.y)
+    let end = std.num.min(offset + height, col.y + chart.height)
+    if first >= end { return }
+
+    // Scale each sample once, then send rows directly to the grid without building UTF-8 strings.
+    let scale = std.num.max(chart.peak, 1u64)
+    let start = signal.samples.len() - col.width
+    let levels: [u64; 100] = [0; 100]
+    for i in 0..col.width { levels[i] = signal.at(start + i) * chart.height * 8 / scale }
+    let blocks: [u64; 9] = [0; 9]
+    for n in 0u64..9 {
+        blocks[n] = terminal.pack_cell_a(terminal.eighth_v_char(.Block, n.to_u8()), terminal.ATTR_NONE, 1)
+    }
+    let colors = [terminal.pack_cell_b(chart.color, CANVAS); 100]
+    let cells: [u64; 100] = [0; 100]
+    for y in first..end {
+        let base = (col.y + chart.height - 1 - y) * 8
+        for i in 0..col.width {
+            let units = levels[i]
+            cells[i] = blocks[if units > base { std.num.min(8u64, units - base) } else { 0u64 }]
+        }
+        let _ = terminal.put_lanes(mut g, top + y - offset, x + col.x, cells[0..col.width], colors[0..col.width])
+    }
+}
+
+fn pulse(mut s: Sheet, signals: [Series; 3], height: u64) {
+    let titles = ["Signal Alpha", "Signal Beta", "Signal Gamma"]
+    let colors = [TEAL, VIOLET, GOLD]
+    let stats = [signals[0].stats(), signals[1].stats(), signals[2].stats()]
+    let low = std.num.min(stats[0].low, std.num.min(stats[1].low, stats[2].low))
+    let high = std.num.max(stats[0].high, std.num.max(stats[1].high, stats[2].high))
+    let mean = mean_text(stats[0].last + stats[1].last + stats[2].last, 3)
+    let count = signals.len() * signals[0].samples.len()
+    let header = Column { x: 0, width: s.width }
+    header.write(mut s, "Systems Pulse · Operations Telemetry", GOLD, true)
+    header.write(mut s, "Simulated signals · 200 ms refresh · resets on launch", MUTED, false)
+    header.y += 1
+    let stacked = s.width < 72
+    let width = if stacked { s.width } else { (s.width - 6) / 3 }
+    if stacked {
+        header.write(mut s, "$count samples · mean $mean% · spread ${high - low}", TEXT, true)
+    } else {
+        let metrics = ["Active Samples", "Composite Signal", "Signal Spread"]
+        let values = ["$count", "$mean%", "${high - low}"]
+        for i in 0u64..3 {
+            let x = i * (width + 3)
+            s.put(x, header.y, metrics[i].clone(), MUTED, false)
+            s.put(x, header.y + 1, values[i].clone(), colors[i], true)
+        }
+        header.y += 2
+    }
+    let top = header.y + 1
+    let rows = if stacked { 3u64 } else { 1u64 }
+    let room = (std.num.max(height, top) - top) / rows
+    let bars = std.num.clamp(room, 8u64, 28u64) - 5
+    for i in 0u64..3 {
+        let x = if stacked { 0u64 } else { i * (width + 3) }
+        let y = if stacked { top + i * (bars + 5) } else { top }
+        let c = Column { x, y, width }
+        c.title(mut s, titles[i], colors[i])
+        s.charts.push(Chart { col: c, height: bars, index: i, peak: stats[i].high, color: colors[i] })
+        let st = stats[i]
+        s.put(x, c.y + bars, "now ${st.last}   avg ${st.mean}", TEXT, true)
+        s.put(x, c.y + bars + 1, "min ${st.low}   max ${st.high}   ${st.trend}", colors[i], false)
+    }
+}

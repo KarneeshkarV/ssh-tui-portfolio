@@ -1,0 +1,152 @@
+namespace portfolio
+
+const CANVAS: terminal.Color = .Rgb { r: 9, g: 13, b: 22 }
+const PANEL: terminal.Color = .Rgb { r: 17, g: 24, b: 36 }
+const RULE: terminal.Color = .Rgb { r: 48, g: 66, b: 90 }
+const TEAL: terminal.Color = .Rgb { r: 56, g: 217, b: 169 }
+const BLUE: terminal.Color = .Rgb { r: 92, g: 184, b: 246 }
+const VIOLET: terminal.Color = .Rgb { r: 186, g: 154, b: 255 }
+const GOLD: terminal.Color = .Rgb { r: 230, g: 190, b: 92 }
+const TEXT: terminal.Color = .Rgb { r: 207, g: 216, b: 232 }
+const MUTED: terminal.Color = .Rgb { r: 146, g: 161, b: 185 }
+
+fn paint(mut g: terminal.Grid, x: u64, y: u64, text: str, fg: terminal.Color, bg: terminal.Color, bold: bool) {
+    let style = terminal.style_full(fg, bg, if bold { terminal.ATTR_BOLD } else { terminal.ATTR_NONE })
+    let _ = terminal.put_str(mut g, x, y, text, style)
+}
+
+struct Line {
+    x: u64
+    y: u64
+    text: str
+    color: terminal.Color
+    bold: bool
+}
+
+// Lines are in document coordinates. Only the visible rows reach the terminal grid.
+struct Sheet {
+    width: u64
+    height: u64 = 0
+    lines: Vec<Line> = []
+    charts: Vec<Chart> = []
+}
+
+fn Sheet.put(mut s: Sheet, x: u64, y: u64, move text: str, color: terminal.Color, bold: bool) {
+    s.height = std.num.max(s.height, y + 1)
+    s.lines.push(Line { x, y, text, color, bold })
+}
+
+fn Sheet.center(mut s: Sheet, x: u64, y: u64, width: u64, text: str, color: terminal.Color, bold: bool) {
+    let w = std.text.str_width(text)
+    let pad = if w < width { (width - w) / 2 } else { 0u64 }
+    s.put(x + pad, y, text.clone(), color, bold)
+}
+
+@derive(Copy)
+struct Column { x: u64, width: u64, y: u64 = 0 }
+
+fn Column.write(mut c: Column, mut s: Sheet, text: str, color: terminal.Color, bold: bool) {
+    let at: u64 = 0
+    while at <= text.len() {
+        let line = ui.tokens.next_wrapped_line(text, c.width, mut at)
+        s.put(c.x, c.y, text[line.start..line.end].clone(), color, bold)
+        c.y += 1
+    }
+}
+
+fn Column.title(mut c: Column, mut s: Sheet, text: str, color: terminal.Color) {
+    let len = std.text.str_width(text) + 2
+    if len < c.width { s.put(c.x + len, c.y, std.text.repeat("─", c.width - len), RULE, false) }
+    c.write(mut s, text, color, true)
+    c.y += 1
+}
+
+fn bar(mut g: terminal.Grid, y: u64) {
+    terminal.clear_rect(mut g, terminal.rect(0, y, g.cols, 1), terminal.style_fg_bg(TEXT, PANEL))
+}
+
+fn header(mut g: terminal.Grid, app: App, x: u64, width: u64) {
+    bar(mut g, 0)
+    let name = if app.alternate { "Veera" } else { "Karneeshkar V" }
+    paint(mut g, x, 0, ">_", TEAL, PANEL, true)
+    if width >= 57 { paint(mut g, x + 4, 0, name, TEXT, PANEL, true) }
+    let gap = if width >= 70 { 6u64 } else { 3u64 }
+    let pos = x + width - 24 - gap * 3
+    for (page, label) in [(Page.Intro, "Intro"), (.Profile, "Profile"), (.Work, "Work"), (.Pulse, "Pulse")] {
+        let active = page == app.page
+        let color = if active { TEAL } else { MUTED }
+        if active { paint(mut g, pos, 0, "•", TEAL, PANEL, true) }
+        paint(mut g, pos + 2, 0, label, color, PANEL, active)
+        pos += label.len() + gap
+    }
+}
+
+fn footer(mut g: terminal.Grid, x: u64, width: u64, offset: u64, limit: u64) {
+    let y = g.rows - 1
+    bar(mut g, y)
+    let controls = if width >= 70 { "p / n  prev / next     [ ]  call sign     q  quit" }
+        else if width >= 47 { "p/n pages   [] name   q quit" } else { "p/n pages  q quit" }
+    paint(mut g, x, y, controls, TEXT, PANEL, false)
+    if limit > 0 {
+        let hint = if width >= 70 { "↑↓ scroll   ${offset + 1}/${limit + 1}" } else { "↑↓ ${offset + 1}/${limit + 1}" }
+        paint(mut g, x + width - std.text.str_width(hint), y, hint, GOLD, PANEL, true)
+    }
+}
+
+fn document(app: App, width: u64, height: u64) -> Sheet {
+    let s = Sheet { width }
+    match app.page {
+        .Intro => intro(mut s, app.frame_tick >= 4, height),
+        .Profile => profile(mut s, app.alternate),
+        .Work => work(mut s, app.alternate),
+        .Pulse => pulse(mut s, app.signals, height),
+    }
+    s
+}
+
+// Profile and Work wrap text only when the width or the call sign changes.
+struct Layout {
+    profile: Sheet = Sheet { width: 0 }
+    work: Sheet = Sheet { width: 0 }
+    alternate: bool = false
+}
+
+fn Layout.draw(mut layout: Layout, mut g: terminal.Grid, app: App) -> u64 {
+    terminal.clear_rect(mut g, terminal.rect(0, 0, g.cols, g.rows), terminal.style_fg_bg(TEXT, CANVAS))
+    if g.cols < 40 || g.rows < 10 {
+        paint(mut g, 0, 0, "Resize to 40×10 or larger · q to quit", GOLD, CANVAS, true)
+        return app.limit
+    }
+    let width = std.num.min(g.cols - 4, 144u64)
+    let x = (g.cols - width) / 2
+    let height = g.rows - 4
+    header(mut g, app, x, width)
+    if layout.alternate != app.alternate {
+        layout = Layout { alternate: app.alternate }
+    }
+    if app.page == .Profile {
+        if layout.profile.width != width { layout.profile = document(app, width, height) }
+        return layout.profile.paint(mut g, app, x, height)
+    }
+    if app.page == .Work {
+        if layout.work.width != width { layout.work = document(app, width, height) }
+        return layout.work.paint(mut g, app, x, height)
+    }
+    document(app, width, height).paint(mut g, app, x, height)
+}
+
+fn Sheet.paint(s: Sheet, mut g: terminal.Grid, app: App, x: u64, height: u64) -> u64 {
+    let limit = if s.height > height { s.height - height } else { 0u64 }
+    let offset = std.num.min(app.scroll, limit)
+    let pad = if s.height < height { (height - s.height) / 3 } else { 0u64 }
+    for line in s.lines {
+        if line.y >= offset && line.y - offset < height {
+            paint(mut g, x + line.x, 2 + pad + line.y - offset, line.text, line.color, CANVAS, line.bold)
+        }
+    }
+    for chart in s.charts {
+        chart.paint(mut g, app.signals[chart.index], x, 2 + pad, offset, height)
+    }
+    footer(mut g, x, s.width, offset, limit)
+    limit
+}

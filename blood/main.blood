@@ -1,0 +1,56 @@
+namespace portfolio
+
+const TICK_NS: u64 = 200_000_000
+
+fn run(mut host: terminal.Host) -> bool
+    needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env }
+{
+    let size = host.size()
+    let screen = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, size.ws_col, size.ws_row)
+    let app = App.new(host.now())
+    let layout = Layout {}
+    let input: [u8; 4096] = [0; 4096]
+    let next = host.now() + TICK_NS
+
+    while app.running {
+        let now = host.now()
+        if now >= next {
+            app.tick()
+            next = now + TICK_NS
+        }
+        if screen.stale(app.revision) {
+            app.limit = layout.draw(mut screen.grid, app)
+            app.scroll = std.num.min(app.scroll, app.limit)
+        }
+        let bytes = screen.present(app.revision)
+        if !host.show(mut screen, bytes) { return false }
+
+        let n = host.read(screen.wait_deadline(next), mut input)
+        if n < 0 { return host.status() == 0 }
+        screen.keys_from_host(host)
+        while app.running {
+            let event = screen.read_event(input[0..n.to_u64()])
+            if event is .None { break }
+            app.handle(event, screen.rows.to_u64())
+        }
+    }
+    true
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    provide { terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+        let host = terminal.Host.open_options(mouse: false)
+        let active = host.is_tty()
+        let ok = active && run(mut host)
+        let status = terminal.Host.close(move host)
+        if !active {
+            std.sys.Stdio.eprintln("ssh-tui needs an interactive terminal. For SSH, request a TTY with -t.")
+            return 1
+        }
+        if !ok || status != 0 {
+            std.sys.Stdio.eprintln("Terminal I/O failed (status $status).")
+            return 1
+        }
+        0
+    }
+}

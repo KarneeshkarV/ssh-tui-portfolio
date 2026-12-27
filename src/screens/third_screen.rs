@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+
 use ratatui::{
     layout::{Constraint, Direction, Layout, Margin},
     prelude::*,
@@ -8,8 +10,8 @@ use ratatui::{
 
 use super::theme::*;
 
-pub struct SparkWidget {
-    data: [Vec<u64>; 3],
+pub struct SparkWidget<'a> {
+    data: &'a [VecDeque<u64>; 3],
     page: usize,
     total: usize,
     screen_tick: u64,
@@ -19,38 +21,41 @@ pub struct SparkWidget {
 #[derive(Clone, Copy, Debug)]
 struct SeriesStats {
     last: u64,
+    min: u64,
     max: u64,
     avg: f64,
     delta: i64,
 }
 
 impl SeriesStats {
-    fn from_series(series: &[u64]) -> Self {
+    fn from_series(series: &VecDeque<u64>) -> Self {
         if series.is_empty() {
             return Self {
                 last: 0,
+                min: 0,
                 max: 0,
                 avg: 0.0,
                 delta: 0,
             };
         }
 
+        let mut min = series[0];
         let mut max = series[0];
         let mut sum = 0u64;
         for &value in series {
-            if value > max {
-                max = value;
-            }
+            min = min.min(value);
+            max = max.max(value);
             sum += value;
         }
 
-        let last = *series.last().unwrap();
+        let last = *series.back().unwrap();
         let first = series[0];
         let avg = sum as f64 / series.len() as f64;
         let delta = last as i64 - first as i64;
 
         Self {
             last,
+            min,
             max,
             avg,
             delta,
@@ -88,7 +93,7 @@ impl SeriesStats {
     }
 }
 
-impl ratatui::widgets::Widget for SparkWidget {
+impl ratatui::widgets::Widget for SparkWidget<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         buf.set_style(area, Style::new().bg(BG_CANVAS));
 
@@ -121,43 +126,13 @@ impl ratatui::widgets::Widget for SparkWidget {
 
         let data = self.data;
 
-        let series_stats: Vec<SeriesStats> = data
-            .iter()
-            .map(|series| SeriesStats::from_series(series))
-            .collect();
-
-        let mut total_samples = 0usize;
-        let mut latest_sum = 0u64;
-        let mut latest_count = 0u64;
-        let mut min_value = u64::MAX;
-        let mut max_value = u64::MIN;
-        let mut has_value = false;
-
-        for series in &data {
-            total_samples += series.len();
-            if let Some(last) = series.last() {
-                latest_sum += *last;
-                latest_count += 1;
-            }
-
-            for &value in series {
-                has_value = true;
-                if value < min_value {
-                    min_value = value;
-                }
-                if value > max_value {
-                    max_value = value;
-                }
-            }
-        }
-
-        let composite_signal = if latest_count > 0 {
-            latest_sum as f64 / latest_count as f64
-        } else {
-            0.0
-        };
-
-        let spread = if has_value { max_value - min_value } else { 0 };
+        let series_stats = data.each_ref().map(SeriesStats::from_series);
+        let total_samples: usize = data.iter().map(VecDeque::len).sum();
+        let latest_sum: u64 = series_stats.iter().map(|s| s.last).sum();
+        let composite_signal = latest_sum as f64 / series_stats.len() as f64;
+        let min_value = series_stats.iter().map(|s| s.min).min().unwrap();
+        let max_value = series_stats.iter().map(|s| s.max).max().unwrap();
+        let spread = max_value - min_value;
 
         // Pulsing LIVE indicator
         let live_indicator = if self.global_tick % 6 < 4 {
@@ -169,10 +144,7 @@ impl ratatui::widgets::Widget for SparkWidget {
         let header = Paragraph::new(vec![
             Line::from(vec![
                 live_indicator,
-                Span::styled(
-                    "Operations Telemetry",
-                    Style::new().fg(ACCENT_GOLD).bold(),
-                ),
+                Span::styled("Operations Telemetry", Style::new().fg(ACCENT_GOLD).bold()),
             ]),
             Line::from(Span::styled(
                 "Live signal metrics refreshing every 200ms across three service clusters.",
@@ -287,14 +259,15 @@ impl ratatui::widgets::Widget for SparkWidget {
 
             let spark_col_area = spark_columns[*col_idx];
 
-            // Shade background: fill interior with ░ for "graph paper" effect
+            // Sparkline overwrites every cell in each plotted column, including empty bars.
             let inner_area = spark_col_area.inner(Margin {
                 horizontal: 1,
                 vertical: 1,
             });
             let shade_color = Color::Rgb(15, 20, 28);
+            let first_unused = inner_area.x.saturating_add(series.len() as u16);
             for y in inner_area.y..inner_area.bottom() {
-                for x in inner_area.x..inner_area.right() {
+                for x in first_unused..inner_area.right() {
                     buf[(x, y)].set_char('░');
                     buf[(x, y)].set_style(Style::new().fg(shade_color).bg(BG_PANEL));
                 }
@@ -332,7 +305,7 @@ impl ratatui::widgets::Widget for SparkWidget {
 
             let sparkline = Sparkline::default()
                 .block(block)
-                .data(series)
+                .data(series.iter().take(inner_area.width as usize))
                 .max(stats.max.max(1))
                 .style(Style::new().fg(accent));
 
@@ -351,14 +324,14 @@ impl ratatui::widgets::Widget for SparkWidget {
 
 /// Build the spark widget from existing data (keeps animation state in App)
 pub fn third_screen_from(
-    data: &[Vec<u64>; 3],
+    data: &[VecDeque<u64>; 3],
     page: usize,
     total: usize,
     screen_tick: u64,
     global_tick: u64,
-) -> SparkWidget {
+) -> SparkWidget<'_> {
     SparkWidget {
-        data: [data[0].clone(), data[1].clone(), data[2].clone()],
+        data,
         page,
         total,
         screen_tick,

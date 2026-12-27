@@ -1,0 +1,130 @@
+namespace portfolio
+
+fn wordmark(mut s: Sheet) {
+    let letters = [
+        "█  █  ▄▀▀▄  █▀▀▄  █  █  █▀▀▀  █▀▀▀  ▄▀▀▀  █  █  █  █  ▄▀▀▄  █▀▀▄",
+        "█▄▀   █  █  █  █  ██ █  █     █     █     █  █  █▄▀   █  █  █  █",
+        "██    █▀▀█  █▀█   █ ▀█  █▀▀   █▀▀   ▀▀▀▄  █▀▀█  ██    █▀▀█  █▀█",
+        "█ ▀▄  █  █  █ ▀▄  █  █  █▄▄▄  █▄▄▄  ▄▄▄▀  █  █  █ ▀▄  █  █  █ ▀▄",
+    ]
+    let row: u64 = 0
+    for line in letters {
+        s.put(0, row, line.clone(), TEAL, false)
+        row += 1
+    }
+}
+
+fn mascot(mut s: Sheet, x: u64, w: u64, top: u64, h: u64, linux: bool) {
+    let large = h >= 18 && w >= 34
+    let art: Vec<str> = if linux {
+        [
+            "       .--.       ",
+            "      |o_o |      ",
+            "      |:_/ |      ",
+            "     //   \\ \\     ",
+            "    (|     | )    ",
+            "   /'\\_   _/`\\    ",
+            "   \\___)=(___/    ",
+            " Powered by Linux ",
+        ]
+    } else if large {
+        [
+            "        ,l;             c,      ",
+            "    .:ooool'           loo:.    ",
+            "  .,oooooooo:.         looooc,  ",
+            " ll:,loooooool,        looooool ",
+            " llll,;ooooooooc.      looooooo ",
+            " lllllc,coooooooo;     looooooo ",
+            " lllllll;,loooooool'   looooooo ",
+            " lllllllc .:oooooooo:. looooooo ",
+            " lllllllc   'loooooool,:ooooooo ",
+            " lllllllc     ;ooooooooc,cooooo ",
+            " lllllllc      .coooooooo;;looo ",
+            " lllllllc        ,loooooool,:ol ",
+            "  'cllllc         .:oooooooo;.  ",
+            "    .;llc           .loooo:.    ",
+            "       ,;             ;l;       ",
+        ]
+    } else {
+        [
+            "   ▄█▄        ▄ ",
+            " ▄██▀██▄     ██ ",
+            " ██   ▀██▄   ██ ",
+            " ██     ▀██▄ ██ ",
+            " ██       ▀████ ",
+            " ▀█         ▀█▀ ",
+        ]
+    }
+    let color = if linux { GOLD } else { TEAL }
+    let y = top + (h - 2 - art.len()) / 2
+    for line in art {
+        s.center(x, y, w, line, color, true)
+        y += 1
+    }
+    s.center(x, top + h - 2, w, if linux { "Linux" } else { "Neovim" }, color, true)
+    let tagline = if linux { "Freedom-driven systems tinkering." } else { "Modal editing keeps the flow alive." }
+    if std.text.str_width(tagline) <= w {
+        s.center(x, top + h - 1, w, tagline, MUTED, false)
+    }
+}
+
+fn intro(mut s: Sheet, linux: bool, height: u64) {
+    let w = s.width
+    let stacked = w < 72
+    let art_width = if stacked { w } else if w >= 100 { std.num.min(48u64, w / 3 + 1) } else { 23u64 }
+    let left = if stacked { w } else { w - art_width - 2 }
+    let tall = height >= 30
+    let lead = Column { x: 0, width: left }
+    if left >= 64 {
+        wordmark(mut s)
+        lead.y = 5
+    } else if left >= 44 {
+        s.put(0, 0, "█ █ ▄▀▄ █▀▄ █▄ █ █▀▀ █▀▀ ▄▀▀ █ █ █ █ ▄▀▄ █▀▄", TEAL, false)
+        s.put(0, 1, "██  █▀█ █▀▄ █ ▀█ █▀  █▀  ▀▀▄ █▀█ ██  █▀█ █▀▄", TEAL, false)
+        s.put(0, 2, "█ █ █ █ █ █ █  █ █▄▄ █▄▄ ▄▄▀ █ █ █ █ █ █ █ █", TEAL, false)
+        lead.y = 3
+    } else {
+        lead.write(mut s, "Karneeshkar V", TEAL, true)
+        lead.y += 1
+    }
+    lead.write(mut s, "Human   /   Welcome", GOLD, true)
+    lead.y += 1
+    if tall { lead.title(mut s, "About Me", BLUE) }
+    lead.write(mut s, "Developer dedicated to crafting elegant solutions, automation, and systems software.", TEXT, false)
+    lead.write(mut s, "I build accessible interfaces, automation tooling, and systems software.", MUTED, false)
+    if tall { lead.y += 1 }
+    lead.write(mut s, "Open to interesting collaborations and remote-first teams.", TEAL, false)
+
+    let hero = std.num.max(lead.y, if tall { 18u64 } else { 10u64 })
+    let start = hero + (if tall { 2u64 } else { 1u64 })
+    if stacked {
+        mascot(mut s, 0, w, lead.y + 1, 11, linux)
+        start = lead.y + 13
+    } else {
+        mascot(mut s, w - art_width, art_width, 0, hero, linux)
+    }
+
+    let gap = if w < 80 { 2u64 } else { 3u64 }
+    let part = if stacked { w } else { (w - 2 * gap) * 3 / 10 }
+    let tools_width = std.num.max(25u64, part)
+    let focus = Column { x: 0, y: start, width: part }
+    focus.title(mut s, "Focus Areas", TEAL)
+    for item in ["AI agents", "Native Applications", "Embedded Systems", "Terminal UX", "Cloud automation", "Developer tooling"] {
+        focus.write(mut s, item, TEXT, false)
+    }
+    let tools = Column {
+        x: if stacked { 0 } else { part + gap }
+        y: if stacked { focus.y + 1 } else { start }
+        width: tools_width
+    }
+    tools.title(mut s, "Toolbox", GOLD)
+    for item in ["Rust · Go · C++ · Python", "NVIM", "Linux", "Terraform · Bash", "AWS · GCP · Digital Ocean"] {
+        tools.write(mut s, item, TEXT, false)
+    }
+    let contact_x = if stacked { 0u64 } else { part + tools_width + 2 * gap }
+    let contact = Column { x: contact_x, y: if stacked { tools.y + 1 } else { start }, width: w - contact_x }
+    contact.title(mut s, "Connect", VIOLET)
+    contact.write(mut s, "github.com/KarneeshkarV", TEAL, false)
+    contact.write(mut s, "linkedin.com/in/karneeshkar-velmurugan/", BLUE, false)
+    contact.write(mut s, "karneeshkar68@gmail.com", VIOLET, false)
+}

@@ -8,21 +8,29 @@ use ratatui::{
 
 use super::theme::*;
 
+const EXPERTISE_TICK: u64 = 2;
+const SKILLS_TICK: u64 = 6;
+const GAUGES_FULL: u64 = 15;
+
+pub fn changes_on_tick(tick: u64) -> bool {
+    matches!(tick, 1 | EXPERTISE_TICK | SKILLS_TICK..=GAUGES_FULL)
+}
+
 pub struct FirstScreenWidget {
-    call_sign: String,
+    call_sign: &'static str,
     page: usize,
     total: usize,
     screen_tick: u64,
 }
 
 pub fn first_screen(
-    call_sign: &str,
+    call_sign: &'static str,
     page: usize,
     total: usize,
     screen_tick: u64,
 ) -> FirstScreenWidget {
     FirstScreenWidget {
-        call_sign: call_sign.to_string(),
+        call_sign,
         page,
         total,
         screen_tick,
@@ -53,8 +61,8 @@ fn render_skill_gauge(
     }
 
     // Animate fill from 0% to target over 15 ticks
-    let animated_pct = if screen_tick < 15 {
-        (pct as u64 * screen_tick / 15) as u16
+    let animated_pct = if screen_tick < GAUGES_FULL {
+        (pct as u64 * screen_tick / GAUGES_FULL) as u16
     } else {
         pct
     };
@@ -181,12 +189,12 @@ impl Widget for FirstScreenWidget {
             .split(sections[1]);
 
         // Left column (stagger: appears at tick 2)
-        if self.screen_tick >= 2 {
+        if self.screen_tick >= EXPERTISE_TICK {
             self.render_left_column(columns[0], buf);
         }
 
         // Right column (stagger: appears at tick 6)
-        if self.screen_tick >= 6 {
+        if self.screen_tick >= SKILLS_TICK {
             self.render_right_column(columns[2], buf);
         }
 

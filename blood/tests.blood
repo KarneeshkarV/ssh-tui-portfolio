@@ -1,0 +1,254 @@
+namespace portfolio
+
+priv fn press(mut app: App, code: u32) {
+    app.handle(.Key { code, mods: 0, kind: terminal.KEY_PRESS }, 24)
+}
+
+priv fn row_text(g: terminal.Grid, row: u64) -> str {
+    let text = ""
+    for x in 0..g.cols { text.push(terminal.cell_text(g, x, row)) }
+    text
+}
+
+priv fn visible(g: terminal.Grid, text: str) -> bool {
+    for y in 0..g.rows {
+        if row_text(g, y).contains(text) { return true }
+    }
+    false
+}
+
+test "navigation follows the original asymmetric intro and pulse loop" {
+    let app = App.new(1)
+    assert app.page == .Intro
+    for page in [Page.Profile, .Work, .Pulse, .Profile] {
+        press(mut app, 'n')
+        assert app.page == page
+    }
+    for page in [Page.Intro, .Pulse, .Work, .Profile] {
+        press(mut app, 'p')
+        assert app.page == page
+    }
+    press(mut app, terminal.KEY_LEFT)
+    assert app.page == .Intro
+    press(mut app, terminal.KEY_RIGHT)
+    assert app.page == .Profile
+}
+
+test "key releases and bracketed paste never drive navigation" {
+    let app = App.new(1)
+    app.handle(.Key { code: 'q', mods: 0, kind: terminal.KEY_RELEASE }, 24)
+    assert app.running
+    let u = terminal.Screen.new(.{ theme: .Dark, depth: .Truecolor }, 80, 24)
+    u.keys_from_start()
+    let data = b"\x1b[200~qn]\x1b[201~"
+    while true {
+        let ev = u.read_event_at(data, 1000)
+        if ev is .None { break }
+        app.handle(ev, 24)
+    }
+    assert app.running && app.page == .Intro && !app.alternate
+}
+
+test "q escape and control c quit" {
+    let quits: [u32; 2] = ['q', terminal.KEY_ESCAPE]
+    for key in quits {
+        let app = App.new(1)
+        press(mut app, key)
+        assert !app.running
+    }
+    let app = App.new(1)
+    app.handle(.Key { code: 'c', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }, 24)
+    assert !app.running
+}
+
+test "the intro flips every fourth tick and freezes offscreen" {
+    let app = App.new(2)
+    let layout = Layout {}
+    let g = terminal.new_grid(120, 40)
+    for _ in 0u64..3 { app.tick() }
+    let _ = layout.draw(mut g, app)
+    assert visible(g, "Neovim") && app.revision == 0
+    app.tick()
+    let _ = layout.draw(mut g, app)
+    assert visible(g, "Powered by Linux") && app.revision == 1
+    press(mut app, 'n')
+    let revision = app.revision
+    for _ in 0u64..5 { app.tick() }
+    assert app.revision == revision
+    press(mut app, 'p')
+    for _ in 0u64..4 { app.tick() }
+    assert app.frame_tick == 0
+}
+
+test "each ring retains its last hundred readings in order" {
+    let series = Series {}
+    for i in 0u64..150 { series.push(i) }
+    assert series.at(0) == 50 && series.at(99) == 149
+    let st = series.stats()
+    assert st.low == 50 && st.high == 149 && st.last == 149
+    assert st.mean == "99.5" && st.trend == "↑99"
+    series.push(1)
+    assert series.stats().trend == "↓50"
+    assert Series.stats(Series {}).trend == "→0"
+}
+
+test "all three simulated signals advance while another page is active" {
+    let app = App.new(42)
+    let prev = app.signals[2].at(99)
+    app.tick()
+    for signal in app.signals {
+        assert signal.oldest == 1 && signal.at(99) < 100
+    }
+    assert app.signals[2].at(98) == prev
+    press(mut app, 'p')
+    let layout = Layout {}
+    let g = terminal.new_grid(80, 24)
+    assert layout.draw(mut g, app) == 0
+    assert visible(g, "300") && visible(g, "Signal Alpha") && visible(g, "Signal Gamma")
+    let rev = app.revision
+    app.tick()
+    assert app.revision == rev + 1
+}
+
+test "call sign persists across pages and scrolling reaches the last project" {
+    let app = App.new(3)
+    let layout = Layout {}
+    let g = terminal.new_grid(80, 24)
+    press(mut app, ']')
+    press(mut app, 'n')
+    let _ = layout.draw(mut g, app)
+    assert visible(g, "Welcome Aboard · Veera")
+    press(mut app, 'n')
+    app.limit = layout.draw(mut g, app)
+    assert visible(g, "Experience & Projects · Veera") && app.limit > 0
+    press(mut app, terminal.KEY_PAGE_DOWN)
+    assert app.scroll == 19
+    press(mut app, terminal.KEY_END)
+    let revision = app.revision
+    press(mut app, terminal.KEY_DOWN)
+    press(mut app, ']')
+    assert app.scroll == app.limit && app.revision == revision
+    let _ = layout.draw(mut g, app)
+    assert visible(g, "Wearable Jump Height") && visible(g, EMAIL)
+    press(mut app, '[')
+    press(mut app, 'p')
+    assert app.scroll == 0 && !app.alternate
+}
+
+test "every layout stays inside the document at responsive breakpoints" {
+    let app = App.new(9)
+    for width in 36u64..=144 {
+        for page in [Page.Intro, .Profile, .Work, .Pulse] {
+            app.change_page(page)
+            for height in [6u64, 20, 36] {
+                let s = document(app, width, height)
+                for line in s.lines {
+                    assert line.x + std.text.str_width(line.text) <= width
+                    assert line.y < s.height
+                }
+                for chart in s.charts {
+                    assert chart.col.x + chart.col.width <= width
+                    assert chart.col.width <= app.signals[chart.index].samples.len()
+                    assert chart.col.y + chart.height <= s.height
+                }
+            }
+        }
+    }
+}
+
+test "a tiny terminal recovers on resize and unchanged frames produce no output" {
+    let app = App.new(3)
+    let layout = Layout {}
+    let u = terminal.Screen.new(.{ theme: .Dark, depth: .Truecolor }, 22, 6)
+    let _ = layout.draw(mut u.grid, app)
+    assert visible(u.grid, "Resize")
+    assert u.present(0) > 0
+    u.fit(120, 40)
+    assert u.stale(0)
+    let _ = layout.draw(mut u.grid, app)
+    assert visible(u.grid, "Focus Areas") && terminal.verify_invariants(u.grid)
+    assert u.present(0) > 0 && u.present(0) == 0
+}
+
+test "temporarily shrinking past the minimum size keeps the reading position" {
+    let app = App.new(0)
+    press(mut app, 'n')
+    press(mut app, 'n')
+    let layout = Layout {}
+    let g = terminal.new_grid(80, 24)
+    app.limit = layout.draw(mut g, app)
+    press(mut app, terminal.KEY_END)
+    terminal.resize(mut g, 28, 8)
+    assert layout.draw(mut g, app) == app.scroll && app.scroll > 0
+    terminal.resize(mut g, 122, 42)
+    let _ = layout.draw(mut g, app)
+    assert visible(g, "Contact")
+}
+
+test "both intro frames fit an 80 by 24 terminal without scrolling" {
+    let app = App.new(0)
+    let layout = Layout {}
+    let g = terminal.new_grid(80, 24)
+    for tick in [0u64, 4] {
+        app.frame_tick = tick
+        assert layout.draw(mut g, app) == 0
+        assert visible(g, "AWS · GCP · Digital Ocean")
+        assert visible(g, "Cloud automation")
+    }
+}
+
+test "the profile includes all six skill ratings at standard terminal sizes" {
+    let app = App.new(0)
+    press(mut app, 'n')
+    for (cols, rows) in [(80u64, 24u64), (120, 40)] {
+        let layout = Layout {}
+        let g = terminal.new_grid(cols, rows)
+        let _ = layout.draw(mut g, app)
+        for (name, value) in [
+            ("C++", "90%"), ("Python", "85%"), ("Rust", "80%"),
+            ("JavaScript", "75%"), ("Go", "65%"), ("Terraform", "60%"),
+        ] {
+            let found = false
+            for y in 0..g.rows {
+                let line = row_text(g, y)
+                if line.contains(name) && line.contains(value) { found = true }
+            }
+            assert found
+        }
+    }
+}
+
+test "charts use the newest samples and clip partial blocks on scroll" {
+    let series = Series {}
+    for value in [0u64, 1, 3, 4, 8, 9, 15, 16] { series.push(value) }
+    let chart = Chart { col: Column { x: 1, y: 2, width: 8 }, height: 2, index: 0, peak: 16, color: TEAL }
+    let g = terminal.new_grid(12, 4)
+    chart.paint(mut g, series, 1, 1, 2, 2)
+    assert row_text(g, 1) == "       ▁▇█  "
+    assert row_text(g, 2) == "   ▁▃▄████  "
+    let clipped = terminal.new_grid(12, 4)
+    chart.paint(mut clipped, series, 1, 1, 3, 1)
+    assert row_text(clipped, 1) == row_text(g, 2)
+    assert row_text(clipped, 2) == "            "
+    assert terminal.verify_invariants(clipped)
+}
+
+test "revisiting static pages updates the call sign and reflows at the new width" {
+    let app = App.new(0)
+    let layout = Layout {}
+    let g = terminal.new_grid(120, 40)
+    press(mut app, 'n')
+    let _ = layout.draw(mut g, app)
+    assert visible(g, "Welcome Aboard · Karneeshkar V")
+    press(mut app, 'n')
+    let wide = layout.draw(mut g, app)
+    press(mut app, ']')
+    press(mut app, 'p')
+    let _ = layout.draw(mut g, app)
+    assert visible(g, "Welcome Aboard · Veera")
+    press(mut app, 'n')
+    let _ = layout.draw(mut g, app)
+    assert visible(g, "Experience & Projects · Veera")
+    terminal.resize(mut g, 80, 40)
+    assert layout.draw(mut g, app) > wide
+}

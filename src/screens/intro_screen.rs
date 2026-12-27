@@ -98,10 +98,10 @@ impl Widget for IntroScreenWidget {
         let sections = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
-                Constraint::Length(1),  // status bar
+                Constraint::Length(1),      // status bar
                 Constraint::Percentage(52), // hero
                 Constraint::Percentage(30), // highlights
-                Constraint::Length(5),  // footer
+                Constraint::Length(5),      // footer
             ])
             .split(content_area);
 
@@ -136,11 +136,7 @@ impl IntroScreenWidget {
         let filled = (bar_width * progress) / 100;
         let unfilled = bar_width - filled;
 
-        let bar: String = format!(
-            "{}{}",
-            "█".repeat(filled),
-            "░".repeat(unfilled),
-        );
+        let bar: String = format!("{}{}", "█".repeat(filled), "░".repeat(unfilled),);
 
         let status_line = Line::from(vec![
             Span::styled("▊ ", Style::new().fg(ACCENT_TEAL)),
