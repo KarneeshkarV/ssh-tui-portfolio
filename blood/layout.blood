@@ -28,6 +28,7 @@ struct Sheet {
     width: u64
     height: u64 = 0
     lines: Vec<Line> = []
+    charts: Vec<Chart> = []
 }
 
 fn Sheet.put(mut s: Sheet, x: u64, y: u64, move text: str, color: terminal.Color, bold: bool) {
@@ -103,7 +104,14 @@ fn document(app: App, width: u64, height: u64) -> Sheet {
     s
 }
 
-fn draw(mut g: terminal.Grid, app: App) -> u64 {
+// Profile and Work wrap text only when the width or the call sign changes.
+struct Layout {
+    profile: Sheet = Sheet { width: 0 }
+    work: Sheet = Sheet { width: 0 }
+    alternate: bool = false
+}
+
+fn Layout.draw(mut layout: Layout, mut g: terminal.Grid, app: App) -> u64 {
     terminal.clear_rect(mut g, terminal.rect(0, 0, g.cols, g.rows), terminal.style_fg_bg(TEXT, CANVAS))
     if g.cols < 40 || g.rows < 10 {
         paint(mut g, 0, 0, "Resize to 40×10 or larger · q to quit", GOLD, CANVAS, true)
@@ -113,7 +121,21 @@ fn draw(mut g: terminal.Grid, app: App) -> u64 {
     let x = (g.cols - width) / 2
     let height = g.rows - 4
     header(mut g, app, x, width)
-    let s = document(app, width, height)
+    if layout.alternate != app.alternate {
+        layout = Layout { alternate: app.alternate }
+    }
+    if app.page == .Profile {
+        if layout.profile.width != width { layout.profile = document(app, width, height) }
+        return layout.profile.paint(mut g, app, x, height)
+    }
+    if app.page == .Work {
+        if layout.work.width != width { layout.work = document(app, width, height) }
+        return layout.work.paint(mut g, app, x, height)
+    }
+    document(app, width, height).paint(mut g, app, x, height)
+}
+
+fn Sheet.paint(s: Sheet, mut g: terminal.Grid, app: App, x: u64, height: u64) -> u64 {
     let limit = if s.height > height { s.height - height } else { 0u64 }
     let offset = std.num.min(app.scroll, limit)
     let pad = if s.height < height { (height - s.height) / 3 } else { 0u64 }
@@ -122,6 +144,9 @@ fn draw(mut g: terminal.Grid, app: App) -> u64 {
             paint(mut g, x + line.x, 2 + pad + line.y - offset, line.text, line.color, CANVAS, line.bold)
         }
     }
-    footer(mut g, x, width, offset, limit)
+    for chart in s.charts {
+        chart.paint(mut g, app.signals[chart.index], x, 2 + pad, offset, height)
+    }
+    footer(mut g, x, s.width, offset, limit)
     limit
 }

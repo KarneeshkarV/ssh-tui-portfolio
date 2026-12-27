@@ -74,6 +74,9 @@ fn App.change_page(mut app: App, page: Page) {
 fn App.handle(mut app: App, ev: terminal.Event, rows: u64) {
     let .Key { code, mods, kind, .. } = ev else { return }
     if kind == terminal.KEY_RELEASE { return }
+    let old_page = app.page
+    let old_alternate = app.alternate
+    let old_scroll = app.scroll
     let page_size = std.num.max(6u64, rows) - 5
     if ev.types('q') || code == terminal.KEY_ESCAPE || (mods & terminal.MOD_CTRL != 0 && (code == 'c' || code == 'C')) {
         app.running = false
@@ -96,5 +99,7 @@ fn App.handle(mut app: App, ev: terminal.Event, rows: u64) {
     } else if code == terminal.KEY_END {
         app.scroll = app.limit
     } else { return }
-    app.revision += 1
+    if app.page != old_page || app.alternate != old_alternate || app.scroll != old_scroll {
+        app.revision += 1
+    }
 }

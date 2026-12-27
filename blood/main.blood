@@ -8,6 +8,7 @@ fn run(mut host: terminal.Host) -> bool
     let size = host.size()
     let screen = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, size.ws_col, size.ws_row)
     let app = App.new(host.now())
+    let layout = Layout {}
     let input: [u8; 4096] = [0; 4096]
     let next = host.now() + TICK_NS
 
@@ -18,7 +19,7 @@ fn run(mut host: terminal.Host) -> bool
             next = now + TICK_NS
         }
         if screen.stale(app.revision) {
-            app.limit = draw(mut screen.grid, app)
+            app.limit = layout.draw(mut screen.grid, app)
             app.scroll = std.num.min(app.scroll, app.limit)
         }
         let bytes = screen.present(app.revision)

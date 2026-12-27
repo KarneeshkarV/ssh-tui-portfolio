@@ -23,19 +23,39 @@ fn Series.stats(series: Series) -> Stats {
     Stats { low, high, last, mean: mean_text(total, series.samples.len()), trend }
 }
 
-fn chart(mut s: Sheet, col: Column, height: u64, signal: Series, peak: u64, color: terminal.Color) {
-    let blocks = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
-    let scale = std.num.max(peak, 1u64)
+@derive(Copy)
+struct Chart {
+    col: Column
+    height: u64
+    index: u64
+    peak: u64
+    color: terminal.Color
+}
+
+fn Chart.paint(chart: Chart, mut g: terminal.Grid, signal: Series, x: u64, top: u64, offset: u64, height: u64) {
+    let col = chart.col
+    let first = std.num.max(offset, col.y)
+    let end = std.num.min(offset + height, col.y + chart.height)
+    if first >= end { return }
+
+    // Scale each sample once, then send rows directly to the grid without building UTF-8 strings.
+    let scale = std.num.max(chart.peak, 1u64)
     let start = signal.samples.len() - col.width
-    for row in 0..height {
-        let base = (height - 1 - row) * 8
-        let line = ""
-        for i in start..signal.samples.len() {
-            let units = signal.at(i) * height * 8 / scale
-            let index = if units > base { std.num.min(8u64, units - base) } else { 0u64 }
-            line.push(blocks[index])
+    let levels: [u64; 100] = [0; 100]
+    for i in 0..col.width { levels[i] = signal.at(start + i) * chart.height * 8 / scale }
+    let blocks: [u64; 9] = [0; 9]
+    for n in 0u64..9 {
+        blocks[n] = terminal.pack_cell_a(terminal.eighth_v_char(.Block, n.to_u8()), terminal.ATTR_NONE, 1)
+    }
+    let colors = [terminal.pack_cell_b(chart.color, CANVAS); 100]
+    let cells: [u64; 100] = [0; 100]
+    for y in first..end {
+        let base = (col.y + chart.height - 1 - y) * 8
+        for i in 0..col.width {
+            let units = levels[i]
+            cells[i] = blocks[if units > base { std.num.min(8u64, units - base) } else { 0u64 }]
         }
-        s.put(col.x, col.y + row, move line, color, false)
+        let _ = terminal.put_lanes(mut g, top + y - offset, x + col.x, cells[0..col.width], colors[0..col.width])
     }
 }
 
@@ -74,7 +94,7 @@ fn pulse(mut s: Sheet, signals: [Series; 3], height: u64) {
         let y = if stacked { top + i * (bars + 5) } else { top }
         let c = Column { x, y, width }
         c.title(mut s, titles[i], colors[i])
-        chart(mut s, c, bars, signals[i], stats[i].high, colors[i])
+        s.charts.push(Chart { col: c, height: bars, index: i, peak: stats[i].high, color: colors[i] })
         let st = stats[i]
         s.put(x, c.y + bars, "now ${st.last}   avg ${st.mean}", TEXT, true)
         s.put(x, c.y + bars + 1, "min ${st.low}   max ${st.high}   ${st.trend}", colors[i], false)
