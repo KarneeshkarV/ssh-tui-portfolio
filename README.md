@@ -6,6 +6,9 @@ Use `n` and `p` to change pages and `q` to quit.
 ## Run locally
 
 Run the Rust and Ratatui app with `cargo run --locked --release`.
+For detailed error reports and backtraces, use `cargo run --locked --release --features color-eyre`.
+The default build uses standard I/O errors so it can skip compiling the reporting libraries.
+
 To try the [Blood port](blood/README.md), install Blood 0.0.24 and run these commands from the repository root.
 
 ```sh

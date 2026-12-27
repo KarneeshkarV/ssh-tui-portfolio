@@ -9,6 +9,6 @@ edition = "2024"
 [dependencies]
 crossterm = "0.28.1"
 ratatui = "0.29.0"
-color-eyre = "0.6.3"
+color-eyre = { version = "0.6.3", optional = true }
 tui-big-text = "0.7.1"
 rand = "0.10.0"

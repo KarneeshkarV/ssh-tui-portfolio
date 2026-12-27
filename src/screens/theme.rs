@@ -75,7 +75,7 @@ pub fn render_footer(area: Rect, buf: &mut Buffer, page: usize, total: usize, hi
     buf.set_style(area, Style::new().bg(BG_FOOTER));
 
     // Build tab bar line
-    let mut tab_spans: Vec<Span> = Vec::new();
+    let mut tab_spans = Vec::with_capacity(SCREEN_NAMES.len() * 2 - 1);
     for (i, name) in SCREEN_NAMES.iter().enumerate() {
         let screen_num = i + 1;
         if screen_num == page {
@@ -94,16 +94,27 @@ pub fn render_footer(area: Rect, buf: &mut Buffer, page: usize, total: usize, hi
         }
     }
 
-    // Build progress dots
-    let mut dot_spans: Vec<Span> = vec![Span::styled("    ", Style::new().fg(FG_DIM))];
+    let mut controls = Vec::with_capacity(9 + 2 * total);
+    controls.extend([
+        Span::styled("p", Style::new().fg(ACCENT_GOLD).bold()),
+        Span::styled(" prev", Style::new().fg(FG_PRIMARY)),
+        Span::styled("  ·  ", Style::new().fg(FG_DIM)),
+        Span::styled("n", Style::new().fg(ACCENT_GOLD).bold()),
+        Span::styled(" next", Style::new().fg(FG_PRIMARY)),
+        Span::styled("  ·  ", Style::new().fg(FG_DIM)),
+        Span::styled("q", Style::new().fg(ACCENT_RED).bold()),
+        Span::styled(" quit", Style::new().fg(FG_PRIMARY)),
+        Span::styled("   ", Style::new().fg(FG_DIM)),
+        Span::styled("    ", Style::new().fg(FG_DIM)),
+    ]);
     for i in 1..=total {
         if i == page {
-            dot_spans.push(Span::styled("●", Style::new().fg(ACCENT_TEAL)));
+            controls.push(Span::styled("●", Style::new().fg(ACCENT_TEAL)));
         } else {
-            dot_spans.push(Span::styled("○", Style::new().fg(FG_DIM)));
+            controls.push(Span::styled("○", Style::new().fg(FG_DIM)));
         }
         if i < total {
-            dot_spans.push(Span::styled(" ", Style::new().fg(FG_DIM)));
+            controls.push(Span::styled(" ", Style::new().fg(FG_DIM)));
         }
     }
 
@@ -116,25 +127,7 @@ pub fn render_footer(area: Rect, buf: &mut Buffer, page: usize, total: usize, hi
     let footer = Paragraph::new(vec![
         separator,
         Line::from(tab_spans),
-        Line::from(vec![
-            Span::styled("p", Style::new().fg(ACCENT_GOLD).bold()),
-            Span::styled(" prev", Style::new().fg(FG_PRIMARY)),
-            Span::styled("  ·  ", Style::new().fg(FG_DIM)),
-            Span::styled("n", Style::new().fg(ACCENT_GOLD).bold()),
-            Span::styled(" next", Style::new().fg(FG_PRIMARY)),
-            Span::styled("  ·  ", Style::new().fg(FG_DIM)),
-            Span::styled("q", Style::new().fg(ACCENT_RED).bold()),
-            Span::styled(" quit", Style::new().fg(FG_PRIMARY)),
-            Span::styled("   ", Style::new().fg(FG_DIM)),
-            dot_spans[0].clone(),
-            dot_spans.get(1).cloned().unwrap_or(Span::raw("")),
-            dot_spans.get(2).cloned().unwrap_or(Span::raw("")),
-            dot_spans.get(3).cloned().unwrap_or(Span::raw("")),
-            dot_spans.get(4).cloned().unwrap_or(Span::raw("")),
-            dot_spans.get(5).cloned().unwrap_or(Span::raw("")),
-            dot_spans.get(6).cloned().unwrap_or(Span::raw("")),
-            dot_spans.get(7).cloned().unwrap_or(Span::raw("")),
-        ]),
+        Line::from(controls),
         Line::from(Span::styled(hint, Style::new().fg(FG_MUTED).italic())),
     ])
     .alignment(Alignment::Center)
