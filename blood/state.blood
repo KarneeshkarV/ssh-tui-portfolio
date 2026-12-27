@@ -1,0 +1,100 @@
+namespace portfolio
+
+@derive(Copy, Eq)
+enum Page { Intro, Profile, Work, Pulse }
+
+fn Page.next(p: Page) -> Page {
+    match p {
+        .Intro | .Pulse => .Profile,
+        .Profile => .Work,
+        .Work => .Pulse,
+    }
+}
+
+fn Page.previous(p: Page) -> Page {
+    match p {
+        .Intro => .Pulse,
+        .Profile => .Intro,
+        .Work => .Profile,
+        .Pulse => .Work,
+    }
+}
+
+struct Series {
+    samples: [u64; 100] = [0; 100]
+    oldest: u64 = 0
+}
+
+fn Series.push(mut s: Series, value: u64) {
+    s.samples[s.oldest] = value
+    s.oldest = (s.oldest + 1) % s.samples.len()
+}
+
+fn Series.at(s: Series, index: u64) -> u64 {
+    s.samples[(s.oldest + index) % s.samples.len()]
+}
+
+struct App {
+    page: Page = .Intro
+    running: bool = true
+    alternate: bool = false
+    frame_tick: u64 = 0
+    revision: u64 = 0
+    scroll: u64 = 0
+    limit: u64 = 0
+    signals: [Series; 3]
+    rng: std.rand.Rng
+}
+
+fn App.new(seed: u64) -> App {
+    let app = App { signals: [Series {}, Series {}, Series {}], rng: std.rand.seeded(seed) }
+    for signal in mut app.signals {
+        for sample in mut signal.samples { sample = app.rng.below(100) }
+    }
+    app
+}
+
+fn App.tick(mut app: App) {
+    for signal in mut app.signals { signal.push(app.rng.below(100)) }
+    if app.page == .Intro {
+        app.frame_tick = (app.frame_tick + 1) % 8
+        if app.frame_tick % 4 == 0 { app.revision += 1 }
+    } else if app.page == .Pulse {
+        app.revision += 1
+    }
+}
+
+fn App.change_page(mut app: App, page: Page) {
+    app.page = page
+    app.scroll = 0
+    app.limit = 0
+    app.frame_tick -= app.frame_tick % 4
+}
+
+fn App.handle(mut app: App, ev: terminal.Event, rows: u64) {
+    let .Key { code, mods, kind, .. } = ev else { return }
+    if kind == terminal.KEY_RELEASE { return }
+    let page_size = std.num.max(6u64, rows) - 5
+    if ev.types('q') || code == terminal.KEY_ESCAPE || (mods & terminal.MOD_CTRL != 0 && (code == 'c' || code == 'C')) {
+        app.running = false
+    } else if ev.types('n') || code == terminal.KEY_RIGHT {
+        app.change_page(app.page.next())
+    } else if ev.types('p') || code == terminal.KEY_LEFT {
+        app.change_page(app.page.previous())
+    } else if ev.types('[') || ev.types(']') {
+        app.alternate = ev.types(']')
+    } else if ev.types('j') || code == terminal.KEY_DOWN {
+        app.scroll = std.num.min(app.limit, app.scroll + 1)
+    } else if ev.types('k') || code == terminal.KEY_UP {
+        if app.scroll > 0 { app.scroll -= 1 }
+    } else if code == terminal.KEY_PAGE_DOWN {
+        app.scroll = std.num.min(app.limit, app.scroll + page_size)
+    } else if code == terminal.KEY_PAGE_UP {
+        app.scroll -= std.num.min(app.scroll, page_size)
+    } else if code == terminal.KEY_HOME {
+        app.scroll = 0
+    } else if code == terminal.KEY_END {
+        app.scroll = app.limit
+    } else { return }
+    app.revision += 1
+}
